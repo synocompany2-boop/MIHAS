@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { build as viteBuild } from 'vite';
 import zlib from 'zlib';
 
 export interface ZipEntryInput {
@@ -260,6 +261,110 @@ This archive contains the standalone MIHAS Operations & Admin Console modules, s
     name: 'mihas-admin-panel/README-ADMIN.md',
     data: Buffer.from(adminReadme, 'utf8'),
   });
+
+  return entries;
+}
+
+export interface StaticStorefrontSnapshot {
+  products: unknown[];
+  settings: unknown;
+  campaigns: unknown[];
+}
+
+let activeStaticBuild: Promise<unknown> | null = null;
+
+export async function collectStaticWebsiteBundle(
+  rootDir: string,
+  snapshot: StaticStorefrontSnapshot
+): Promise<ZipEntryInput[]> {
+  const resolvedRoot = path.resolve(rootDir);
+  const distDir = path.resolve(resolvedRoot, 'dist');
+
+  if (!activeStaticBuild) {
+    activeStaticBuild = viteBuild({
+      root: resolvedRoot,
+      logLevel: 'silent',
+    }).finally(() => {
+      activeStaticBuild = null;
+    });
+  }
+  await activeStaticBuild;
+
+  const entries: ZipEntryInput[] = [];
+  const addedNames = new Set<string>();
+
+  const pushEntry = (name: string, data: Buffer) => {
+    const clean = name.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!clean || addedNames.has(clean)) return;
+    addedNames.add(clean);
+    entries.push({ name: clean, data });
+  };
+
+  if (fs.existsSync(distDir)) {
+    const walkDist = (currentDir: string): void => {
+      for (const item of fs.readdirSync(currentDir, { withFileTypes: true })) {
+        const full = path.resolve(currentDir, item.name);
+        if (!full.startsWith(distDir + path.sep)) continue;
+        if (item.isDirectory()) {
+          walkDist(full);
+        } else if (item.isFile()) {
+          const rel = path.relative(distDir, full).replace(/\\/g, '/');
+          // Keep admin shortcut out of public static storefront bundle
+          if (rel === 'MIHAS-Admin-Panel.html') continue;
+          pushEntry(rel, fs.readFileSync(full));
+        }
+      }
+    };
+    walkDist(distDir);
+  }
+
+  // Include custom uploaded brand & product media in uploads/
+  const uploadsDir = path.resolve(resolvedRoot, 'uploads');
+  if (fs.existsSync(uploadsDir) && uploadsDir.startsWith(resolvedRoot + path.sep)) {
+    for (const item of fs.readdirSync(uploadsDir, { withFileTypes: true })) {
+      if (!item.isFile()) continue;
+      const full = path.resolve(uploadsDir, item.name);
+      if (!full.startsWith(uploadsDir + path.sep)) continue;
+      pushEntry(`uploads/${item.name}`, fs.readFileSync(full));
+    }
+  }
+
+  // Embed sanitized public storefront data (no supplier/cost/PII fields)
+  pushEntry('storefront-data.json', Buffer.from(JSON.stringify(snapshot, null, 2), 'utf8'));
+
+  // SPA routing rules for Netlify / Cloudflare Pages & Apache / cPanel
+  pushEntry('_redirects', Buffer.from('/* /index.html 200\n', 'utf8'));
+  pushEntry(
+    '.htaccess',
+    Buffer.from(
+      `Options -MultiViews
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.html [QSA,L]
+`,
+      'utf8'
+    )
+  );
+
+  const readme = `MIHAS — Static Website Hosting Package (HTML, CSS & Assets)
+=============================================================
+
+This ZIP contains the compiled MIHAS storefront ready to host on any static hosting provider:
+- index.html (compiled HTML entry point)
+- assets/ (compiled CSS stylesheets and JavaScript bundles)
+- src/assets/ & uploads/ (all brand logos, hero imagery, and product photography)
+- storefront-data.json (public catalog, brand CMS settings, and active campaigns)
+- _redirects & .htaccess (clean URL routing for Netlify, Cloudflare Pages, Apache & cPanel)
+
+How to Host Anywhere:
+1. Extract this ZIP archive.
+2. Upload ALL extracted files and folders to your host's root web directory:
+   - cPanel / Shared Hosting: Upload inside \`public_html/\`
+   - Netlify: Drag and drop the extracted folder onto app.netlify.com/drop
+   - Vercel / Cloudflare Pages / GitHub Pages: Upload or deploy the extracted folder directly.
+3. No Node.js installation or build step is required for static storefront hosting.
+`;
+  pushEntry('README-HOSTING.txt', Buffer.from(readme, 'utf8'));
 
   return entries;
 }

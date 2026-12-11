@@ -24,6 +24,7 @@ import {
   requireEmployeeAuth,
   ROLE_PERMISSIONS,
   signAuthToken,
+  verifyAuthToken,
   type AuthedRequest,
 } from './server/auth.ts';
 import {
@@ -39,7 +40,12 @@ import {
   verifyPassword,
   type MihasDatabase,
 } from './server/db.ts';
-import { collectAdminPanelFiles, collectProjectFiles, createZipBuffer } from './server/zipBuilder.ts';
+import {
+  collectAdminPanelFiles,
+  collectProjectFiles,
+  collectStaticWebsiteBundle,
+  createZipBuffer,
+} from './server/zipBuilder.ts';
 
 dotenv.config();
 
@@ -274,11 +280,89 @@ async function startServer(): Promise<void> {
   app.set('trust proxy', true);
   app.use(express.json({ limit: '6mb' }));
 
+  const sseClients = new Set<express.Response>();
+  const notifyStorefrontClients = (reason = 'update') => {
+    const payload = `data: ${JSON.stringify({ reason, ts: Date.now() })}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.write(payload);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
   app.use('/uploads', express.static(uploadsDir));
+
+  const ADMIN_COOKIE_NAME = 'mihas_admin_session';
+  const CUSTOMER_COOKIE_NAME = 'mihas_customer_session';
+
+  function parseCookieValue(req: express.Request, name: string): string | null {
+    const header = req.headers.cookie;
+    if (!header) return null;
+    for (const part of header.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      if (part.slice(0, idx).trim() === name) {
+        try {
+          return decodeURIComponent(part.slice(idx + 1).trim());
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  function setSessionCookie(
+    req: express.Request,
+    res: express.Response,
+    name: string,
+    token: string,
+    maxAgeSeconds: number
+  ): void {
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const attrs = isHttps
+      ? `HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${maxAgeSeconds}`
+      : `HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+    res.append('Set-Cookie', `${name}=${encodeURIComponent(token)}; ${attrs}`);
+  }
+
+  function clearSessionCookie(req: express.Request, res: express.Response, name: string): void {
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const attrs = isHttps
+      ? 'HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=0'
+      : 'HttpOnly; SameSite=Lax; Path=/; Max-Age=0';
+    res.append('Set-Cookie', `${name}=; ${attrs}`);
+  }
+
+  function setAdminSessionCookie(req: express.Request, res: express.Response, token: string): void {
+    setSessionCookie(req, res, ADMIN_COOKIE_NAME, token, 2592000);
+  }
+
+  function clearAdminSessionCookie(req: express.Request, res: express.Response): void {
+    clearSessionCookie(req, res, ADMIN_COOKIE_NAME);
+  }
+
+  function isSameOriginMutation(req: express.Request): boolean {
+    if (req.headers['x-requested-with'] === 'XMLHttpRequest') return true;
+    const origin = req.headers.origin;
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    if (origin && host) {
+      try {
+        return new URL(origin).host === host;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
 
   // Health & SEO routes
   app.get('/robots.txt', (_req, res) => {
@@ -306,8 +390,7 @@ async function startServer(): Promise<void> {
 
   // ---------------- PUBLIC STOREFRONT ROUTES ----------------
 
-  app.get('/api/storefront/init', (_req, res) => {
-    const db = loadDb();
+  function buildPublicStorefrontSnapshot(db: MihasDatabase) {
     const reservedMap = getReservedStockMap(db);
     const activeProducts = db.products
       .filter((p) => p.status === 'active')
@@ -326,14 +409,51 @@ async function startServer(): Promise<void> {
         };
       });
 
-    res.json({
-      settings: db.settings,
+    return {
+      settings: {
+        ...db.settings,
+        enabledPaymentMethods: ['Cash on Delivery'],
+      },
       products: activeProducts,
       campaigns: db.campaigns.filter((c) => c.active),
+    };
+  }
+
+  app.get('/api/storefront/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(`data: ${JSON.stringify({ reason: 'connected', ts: Date.now() })}\n\n`);
+    sseClients.add(res);
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        sseClients.delete(res);
+      }
+    }, 25_000);
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    });
+  });
+
+  app.get('/api/storefront/init', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    const db = loadDb();
+    const snapshot = buildPublicStorefrontSnapshot(db);
+    const integrations = getIntegrationStatus();
+    res.json({
+      ...snapshot,
       integrations: {
-        bkashConfigured: getIntegrationStatus().bkashConfigured,
-        nagadConfigured: getIntegrationStatus().nagadConfigured,
-        sslcommerzConfigured: getIntegrationStatus().sslcommerzConfigured,
+        bkashConfigured: integrations.bkashConfigured,
+        nagadConfigured: integrations.nagadConfigured,
+        sslcommerzConfigured: integrations.sslcommerzConfigured,
       },
     });
   });
@@ -453,6 +573,62 @@ async function startServer(): Promise<void> {
 
   // ---------------- CUSTOMER AUTH & ACCOUNT ----------------
 
+  app.get('/api/auth/customer-session', (req, res) => {
+    const cookieToken = parseCookieValue(req, CUSTOMER_COOKIE_NAME);
+    if (!cookieToken) {
+      res.json({ authenticated: false });
+      return;
+    }
+    const payload = verifyAuthToken(cookieToken);
+    if (!payload || payload.kind !== 'customer') {
+      clearSessionCookie(req, res, CUSTOMER_COOKIE_NAME);
+      res.json({ authenticated: false });
+      return;
+    }
+    const db = loadDb();
+    const customer = db.customers.find((c) => c.id === payload.sub);
+    if (!customer) {
+      clearSessionCookie(req, res, CUSTOMER_COOKIE_NAME);
+      res.json({ authenticated: false });
+      return;
+    }
+    const freshToken = signAuthToken({
+      sub: customer.id,
+      kind: 'customer',
+      name: customer.name,
+      email: customer.email || customer.mobile,
+    });
+    const refreshedCookie = signAuthToken(
+      {
+        sub: customer.id,
+        kind: 'customer',
+        name: customer.name,
+        email: customer.email || customer.mobile,
+      },
+      24 * 365
+    );
+    setSessionCookie(req, res, CUSTOMER_COOKIE_NAME, refreshedCookie, 31536000);
+    const normMob = normalizeMobile(customer.mobile);
+    const orders = db.orders
+      .filter((o) => o.customerId === customer.id || normalizeMobile(o.mobile) === normMob)
+      .map(stripOrderCosts);
+    res.json({
+      authenticated: true,
+      token: freshToken,
+      customer: sanitizeCustomer(customer),
+      orders,
+    });
+  });
+
+  app.post('/api/auth/customer-logout', (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+    clearSessionCookie(req, res, CUSTOMER_COOKIE_NAME);
+    res.json({ success: true });
+  });
+
   app.post('/api/auth/customer-signin', rateLimit(20, 60_000), (req, res) => {
     const { name, mobile, email, district, thana, address, referralSource } = req.body as Record<
       string,
@@ -525,6 +701,16 @@ async function startServer(): Promise<void> {
       name: customer.name,
       email: customer.email || customer.mobile,
     });
+    const cookieToken = signAuthToken(
+      {
+        sub: customer.id,
+        kind: 'customer',
+        name: customer.name,
+        email: customer.email || customer.mobile,
+      },
+      24 * 365
+    );
+    setSessionCookie(req, res, CUSTOMER_COOKIE_NAME, cookieToken, 31536000);
     res.json({ token, customer: sanitizeCustomer(customer) });
   });
 
@@ -597,6 +783,16 @@ async function startServer(): Promise<void> {
       name: customer.name,
       email: cleanEmail,
     });
+    const cookieToken = signAuthToken(
+      {
+        sub: customer.id,
+        kind: 'customer',
+        name: customer.name,
+        email: cleanEmail,
+      },
+      24 * 365
+    );
+    setSessionCookie(req, res, CUSTOMER_COOKIE_NAME, cookieToken, 31536000);
     res.status(201).json({ token, customer: sanitizeCustomer(customer) });
   });
 
@@ -627,6 +823,16 @@ async function startServer(): Promise<void> {
       name: customer.name,
       email: customer.email || customer.mobile,
     });
+    const cookieToken = signAuthToken(
+      {
+        sub: customer.id,
+        kind: 'customer',
+        name: customer.name,
+        email: customer.email || customer.mobile,
+      },
+      24 * 365
+    );
+    setSessionCookie(req, res, CUSTOMER_COOKIE_NAME, cookieToken, 31536000);
     res.json({ token, customer: sanitizeCustomer(customer) });
   });
 
@@ -721,27 +927,11 @@ async function startServer(): Promise<void> {
       }
     }
 
-    // Verify online payment gateway credentials if customer selected online payment
-    const integrations = getIntegrationStatus();
+    // Payment policy: Cash on Delivery only
     const chosenPayment: PaymentMethod = paymentMethod || 'Cash on Delivery';
-    if (chosenPayment === 'bKash' && !integrations.bkashConfigured) {
-      res.status(412).json({
-        error:
-          'bKash merchant gateway credentials are not yet configured on this server. Please choose Cash on Delivery or configure BKASH_APP_KEY in server secrets.',
-      });
-      return;
-    }
-    if (chosenPayment === 'Nagad' && !integrations.nagadConfigured) {
-      res.status(412).json({
-        error:
-          'Nagad merchant gateway credentials are not yet configured on this server. Please choose Cash on Delivery.',
-      });
-      return;
-    }
-    if (chosenPayment === 'SSLCommerz' && !integrations.sslcommerzConfigured) {
-      res.status(412).json({
-        error:
-          'SSLCommerz store credentials are not yet configured on this server. Please choose Cash on Delivery.',
+    if (chosenPayment !== 'Cash on Delivery') {
+      res.status(400).json({
+        error: 'Only Cash on Delivery is accepted on this store.',
       });
       return;
     }
@@ -924,6 +1114,7 @@ async function startServer(): Promise<void> {
       `Dear ${customer.name}, your MIHAS order ${orderNumber} for ৳${totalAmount.toLocaleString()} has been received.`
     );
     saveDb(db);
+    notifyStorefrontClients('order');
 
     res.status(201).json({ order: stripOrderCosts(newOrder) });
   });
@@ -946,7 +1137,7 @@ async function startServer(): Promise<void> {
     res.json({ order: stripOrderCosts(order) });
   });
 
-  // ---------------- ADMIN AUTHENTICATION & BOOTSTRAP ----------------
+  // ---------------- ADMIN AUTHENTICATION & SEAMLESS SESSION ----------------
 
   app.get('/api/admin/auth-status', (_req, res) => {
     const db = loadDb();
@@ -955,7 +1146,122 @@ async function startServer(): Promise<void> {
     res.json({
       needsBootstrap: !hasSuperAdmin && !integrations.adminPasscodeEnvSet,
       envPasscodeConfigured: integrations.adminPasscodeEnvSet,
+      accessKeyConfigured: Boolean(
+        process.env.ADMIN_ACCESS_KEY && process.env.ADMIN_ACCESS_KEY.trim().length > 0
+      ),
     });
+  });
+
+  app.get('/api/admin/session', (req, res) => {
+    const cookieToken = parseCookieValue(req, ADMIN_COOKIE_NAME);
+    if (!cookieToken) {
+      res.json({ authenticated: false });
+      return;
+    }
+    const payload = verifyAuthToken(cookieToken);
+    if (!payload || payload.kind !== 'employee' || !payload.role) {
+      clearAdminSessionCookie(req, res);
+      res.json({ authenticated: false });
+      return;
+    }
+    const db = loadDb();
+    if (payload.sub === 'env-super-admin' || payload.sub === 'env-access-key') {
+      const freshBearer = signAuthToken({
+        sub: payload.sub,
+        kind: 'employee',
+        role: 'Super Admin',
+        name: payload.name,
+        email: payload.email,
+      });
+      res.json({
+        authenticated: true,
+        token: freshBearer,
+        employee: {
+          id: payload.sub,
+          name: payload.name,
+          email: payload.email,
+          role: 'Super Admin',
+          phone: db.settings.contactPhone,
+          active: true,
+          permissions: ['*'],
+          createdAt: new Date().toISOString(),
+        },
+      });
+      return;
+    }
+
+    const emp = db.employees.find((e) => e.id === payload.sub && e.active);
+    if (!emp) {
+      clearAdminSessionCookie(req, res);
+      res.json({ authenticated: false });
+      return;
+    }
+    const freshBearer = signAuthToken({
+      sub: emp.id,
+      kind: 'employee',
+      role: emp.role,
+      name: emp.name,
+      email: emp.email,
+    });
+    res.json({ authenticated: true, token: freshBearer, employee: sanitizeEmployee(emp) });
+  });
+
+  app.post('/api/admin/key-login', rateLimit(12, 60_000), (req, res) => {
+    const { key } = req.body as { key?: string };
+    const configuredKey = process.env.ADMIN_ACCESS_KEY?.trim() || '';
+    if (!configuredKey || !key) {
+      res.status(401).json({ error: 'Invalid or unconfigured admin access key.' });
+      return;
+    }
+    const a = Buffer.from(key.trim(), 'utf8');
+    const b = Buffer.from(configuredKey, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: 'Invalid admin access key.' });
+      return;
+    }
+    const db = loadDb();
+    const bearerToken = signAuthToken({
+      sub: 'env-access-key',
+      kind: 'employee',
+      role: 'Super Admin',
+      name: 'MIHAS Super Admin',
+      email: 'admin@mihas.com.bd',
+    });
+    const cookieToken = signAuthToken(
+      {
+        sub: 'env-access-key',
+        kind: 'employee',
+        role: 'Super Admin',
+        name: 'MIHAS Super Admin',
+        email: 'admin@mihas.com.bd',
+      },
+      24 * 30
+    );
+    setAdminSessionCookie(req, res, cookieToken);
+    recordAudit(db, 'env-access-key', 'MIHAS Super Admin', 'Super Admin', 'auth', 'Direct Link Entry', 'Entered /admin via private access key.');
+    saveDb(db);
+    res.json({
+      token: bearerToken,
+      employee: {
+        id: 'env-access-key',
+        name: 'MIHAS Super Admin',
+        email: 'admin@mihas.com.bd',
+        role: 'Super Admin',
+        phone: db.settings.contactPhone,
+        active: true,
+        permissions: ['*'],
+        createdAt: new Date().toISOString(),
+      },
+    });
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    if (!isSameOriginMutation(req)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+    clearAdminSessionCookie(req, res);
+    res.json({ success: true });
   });
 
   app.post('/api/admin/bootstrap', rateLimit(5, 60_000), (req, res) => {
@@ -967,19 +1273,19 @@ async function startServer(): Promise<void> {
       return;
     }
     const { name, email, password, phone } = req.body as Record<string, string>;
-    if (!name || !email || !password || password.length < 8) {
+    if (!password || password.length < 8) {
       res.status(400).json({
-        error: 'Name, email, and a password of at least 8 characters are required.',
+        error: 'A passcode/password of at least 8 characters is required.',
       });
       return;
     }
     const nowIso = new Date().toISOString();
     const emp = {
       id: `emp-${crypto.randomUUID().slice(0, 8)}`,
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
+      name: name?.trim() || 'MIHAS Owner',
+      email: (email?.trim() || 'admin@mihas.com.bd').toLowerCase(),
       role: 'Super Admin' as EmployeeRole,
-      phone: phone?.trim() || '+880 1700-000000',
+      phone: phone?.trim() || db.settings.contactPhone || '+880 1700-000000',
       active: true,
       permissions: ['*'],
       passwordHash: hashPassword(password),
@@ -987,7 +1293,7 @@ async function startServer(): Promise<void> {
       lastLoginAt: nowIso,
     };
     db.employees.push(emp);
-    recordAudit(db, emp.id, emp.name, emp.role, 'employees', 'Super Admin Claimed', 'Initialized primary Super Admin account.');
+    recordAudit(db, emp.id, emp.name, emp.role, 'employees', 'Super Admin Claimed', 'Initialized primary Super Admin access.');
     saveDb(db);
     const token = signAuthToken({
       sub: emp.id,
@@ -996,6 +1302,17 @@ async function startServer(): Promise<void> {
       name: emp.name,
       email: emp.email,
     });
+    const cookieToken = signAuthToken(
+      {
+        sub: emp.id,
+        kind: 'employee',
+        role: emp.role,
+        name: emp.name,
+        email: emp.email,
+      },
+      24 * 30
+    );
+    setAdminSessionCookie(req, res, cookieToken);
     res.status(201).json({ token, employee: sanitizeEmployee(emp) });
   });
 
@@ -1007,7 +1324,7 @@ async function startServer(): Promise<void> {
     };
     const db = loadDb();
 
-    // Support ADMIN_PASSCODE from server env if configured
+    // Support ADMIN_PASSCODE from server env OR single-passcode unlock for Super Admin
     if (passcode && process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
       const a = Buffer.from(passcode, 'utf8');
       const b = Buffer.from(process.env.ADMIN_PASSCODE.trim(), 'utf8');
@@ -1019,6 +1336,17 @@ async function startServer(): Promise<void> {
           name: 'MIHAS Super Admin',
           email: 'admin@mihas.com.bd',
         });
+        const cookieToken = signAuthToken(
+          {
+            sub: 'env-super-admin',
+            kind: 'employee',
+            role: 'Super Admin',
+            name: 'MIHAS Super Admin',
+            email: 'admin@mihas.com.bd',
+          },
+          24 * 30
+        );
+        setAdminSessionCookie(req, res, cookieToken);
         res.json({
           token,
           employee: {
@@ -1036,14 +1364,43 @@ async function startServer(): Promise<void> {
       }
     }
 
+    if (passcode && !email) {
+      const superAdmin = db.employees.find((e) => e.role === 'Super Admin' && e.active);
+      if (superAdmin && verifyPassword(passcode, superAdmin.passwordHash)) {
+        superAdmin.lastLoginAt = new Date().toISOString();
+        recordAudit(db, superAdmin.id, superAdmin.name, superAdmin.role, 'auth', 'Passcode Unlock', 'Unlocked /admin console.');
+        saveDb(db);
+        const token = signAuthToken({
+          sub: superAdmin.id,
+          kind: 'employee',
+          role: superAdmin.role,
+          name: superAdmin.name,
+          email: superAdmin.email,
+        });
+        const cookieToken = signAuthToken(
+          {
+            sub: superAdmin.id,
+            kind: 'employee',
+            role: superAdmin.role,
+            name: superAdmin.name,
+            email: superAdmin.email,
+          },
+          24 * 30
+        );
+        setAdminSessionCookie(req, res, cookieToken);
+        res.json({ token, employee: sanitizeEmployee(superAdmin) });
+        return;
+      }
+    }
+
     if (!email || !password) {
-      res.status(400).json({ error: 'Staff email and password are required.' });
+      res.status(400).json({ error: 'Passcode or staff credentials are required.' });
       return;
     }
     const cleanEmail = email.trim().toLowerCase();
     const emp = db.employees.find((e) => e.email.toLowerCase() === cleanEmail);
     if (!emp || !emp.active || !verifyPassword(password, emp.passwordHash)) {
-      res.status(401).json({ error: 'Invalid staff credentials or account disabled.' });
+      res.status(401).json({ error: 'Invalid credentials or account disabled.' });
       return;
     }
     emp.lastLoginAt = new Date().toISOString();
@@ -1056,6 +1413,17 @@ async function startServer(): Promise<void> {
       name: emp.name,
       email: emp.email,
     });
+    const cookieToken = signAuthToken(
+      {
+        sub: emp.id,
+        kind: 'employee',
+        role: emp.role,
+        name: emp.name,
+        email: emp.email,
+      },
+      24 * 30
+    );
+    setAdminSessionCookie(req, res, cookieToken);
     res.json({ token, employee: sanitizeEmployee(emp) });
   });
 
@@ -1184,6 +1552,7 @@ async function startServer(): Promise<void> {
   // ---------------- ADMIN PRODUCTS ----------------
 
   app.get('/api/admin/products', requireEmployeeAuth('products'), (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const db = loadDb();
     res.json({
       products: db.products.map((p) => ({
@@ -1216,16 +1585,19 @@ async function startServer(): Promise<void> {
     const total = computeTotalStock(variantStock);
     const primaryWh = db.warehouses.find((w) => w.isPrimary) || db.warehouses[0];
 
+    const baseSlug = body.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || body.sku.trim().toLowerCase();
+    const slugExists = db.products.some((p) => p.slug === baseSlug);
+
     const newProduct: AdminProduct = {
       id: `prod-${crypto.randomUUID().slice(0, 8)}`,
       name: body.name.trim(),
       nameBn: body.nameBn?.trim() || body.name.trim(),
       sku: body.sku.trim().toUpperCase(),
-      slug: body.name
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, ''),
+      slug: slugExists ? `${baseSlug}-${crypto.randomUUID().slice(0, 4)}` : baseSlug,
       images: body.images && body.images.length > 0 ? body.images : ['/src/assets/images/product_shirt_ivory_1797006531433.jpg'],
       videoUrl: body.videoUrl?.trim() || undefined,
       description: body.description?.trim() || '',
@@ -1234,7 +1606,7 @@ async function startServer(): Promise<void> {
       collections: body.collections || ['New Arrivals'],
       purchasePrice: Math.max(0, Number(body.purchasePrice)),
       sellingPrice: Math.max(1, Number(body.sellingPrice)),
-      discountPrice: body.discountPrice ? Math.max(1, Number(body.discountPrice)) : undefined,
+      discountPrice: body.discountPrice && Number(body.discountPrice) > 0 ? Math.max(1, Number(body.discountPrice)) : undefined,
       sizes: body.sizes && body.sizes.length > 0 ? body.sizes : ['M', 'L', 'XL'],
       colors: body.colors && body.colors.length > 0 ? body.colors : ['Forest Green'],
       variantStock,
@@ -1261,6 +1633,7 @@ async function startServer(): Promise<void> {
       `Created ${newProduct.sku} (${newProduct.name})`
     );
     saveDb(db);
+    notifyStorefrontClients('products');
     res.status(201).json({ product: newProduct });
   });
 
@@ -1272,7 +1645,7 @@ async function startServer(): Promise<void> {
       return;
     }
     const existing = db.products[idx];
-    const body = req.body as Partial<AdminProduct>;
+    const body = req.body as Partial<AdminProduct> & { discountPrice?: number | null };
     if (body.images?.some((img) => !isSafeUrl(img)) || !isSafeUrl(body.videoUrl)) {
       res.status(400).json({ error: 'Invalid media URL scheme.' });
       return;
@@ -1281,12 +1654,40 @@ async function startServer(): Promise<void> {
       ? db.suppliers.find((s) => s.id === body.supplierId)
       : undefined;
 
+    const resolvedDiscount =
+      'discountPrice' in body
+        ? body.discountPrice && Number(body.discountPrice) > 0
+          ? Math.max(1, Number(body.discountPrice))
+          : undefined
+        : existing.discountPrice;
+
+    const nextSizes = body.sizes && body.sizes.length > 0 ? body.sizes : existing.sizes;
+    const nextColors = body.colors && body.colors.length > 0 ? body.colors : existing.colors;
+    const rawVariantStock = body.variantStock || existing.variantStock;
+    const cleanedVariantStock: Record<string, number> = {};
+    for (const sz of nextSizes) {
+      for (const cl of nextColors) {
+        const key = `${sz}__${cl}`;
+        cleanedVariantStock[key] = Math.max(0, Number(rawVariantStock[key] ?? existing.variantStock[key] ?? 0));
+      }
+    }
+
     const updated: AdminProduct = {
       ...existing,
       ...body,
       id: existing.id,
+      sku: existing.sku,
+      sizes: nextSizes,
+      colors: nextColors,
+      variantStock: cleanedVariantStock,
+      discountPrice: resolvedDiscount,
+      nameBn: body.nameBn !== undefined ? body.nameBn.trim() || body.name?.trim() || existing.nameBn : existing.nameBn,
+      descriptionBn:
+        body.descriptionBn !== undefined
+          ? body.descriptionBn.trim() || body.description?.trim() || existing.descriptionBn
+          : existing.descriptionBn,
       supplierName: supplier ? supplier.name : existing.supplierName,
-      totalStock: computeTotalStock(body.variantStock || existing.variantStock),
+      totalStock: computeTotalStock(cleanedVariantStock),
       updatedAt: new Date().toISOString(),
     };
     db.products[idx] = updated;
@@ -1300,7 +1701,30 @@ async function startServer(): Promise<void> {
       `Updated ${updated.sku} (${updated.name})`
     );
     saveDb(db);
+    notifyStorefrontClients('products');
     res.json({ product: updated });
+  });
+
+  app.delete('/api/admin/products/:id', requireEmployeeAuth('products'), (req: AuthedRequest, res) => {
+    const db = loadDb();
+    const idx = db.products.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const [removed] = db.products.splice(idx, 1);
+    recordAudit(
+      db,
+      req.auth!.sub,
+      req.auth!.name,
+      req.auth!.role || '',
+      'products',
+      'Delete Product',
+      `Deleted ${removed.sku} (${removed.name})`
+    );
+    saveDb(db);
+    notifyStorefrontClients('products');
+    res.json({ success: true, id: removed.id });
   });
 
   // ---------------- ADMIN ORDERS & AUTOMATION ----------------
@@ -1391,6 +1815,7 @@ async function startServer(): Promise<void> {
       `${order.orderNumber}: ${prevStatus} -> ${order.status}`
     );
     saveDb(db);
+    notifyStorefrontClients('orders');
     res.json({ order });
   });
 
@@ -1606,6 +2031,7 @@ async function startServer(): Promise<void> {
       `${product.sku} (${size}/${color}): ${prev} -> ${next}`
     );
     saveDb(db);
+    notifyStorefrontClients('inventory');
     res.status(201).json({ movement, product });
   });
 
@@ -1910,6 +2336,7 @@ async function startServer(): Promise<void> {
     db.campaigns.unshift(campaign);
     recordAudit(db, req.auth!.sub, req.auth!.name, req.auth!.role || '', 'marketing', 'Create Campaign', campaign.name);
     saveDb(db);
+    notifyStorefrontClients('marketing');
     res.status(201).json({ campaign });
   });
 
@@ -1996,6 +2423,7 @@ async function startServer(): Promise<void> {
   // ---------------- SUPER ADMIN SETTINGS ----------------
 
   app.get('/api/admin/settings', requireEmployeeAuth(), (req: AuthedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const db = loadDb();
     if (!hasModulePermission(req.auth!.role || 'Warehouse Staff', [], 'overview')) {
       res.status(403).json({ error: 'Forbidden' });
@@ -2022,6 +2450,7 @@ async function startServer(): Promise<void> {
     db.settings = {
       ...db.settings,
       ...incoming,
+      enabledPaymentMethods: ['Cash on Delivery'],
       cms: {
         ...db.settings.cms,
         ...(incoming.cms || {}),
@@ -2033,6 +2462,7 @@ async function startServer(): Promise<void> {
     };
     recordAudit(db, req.auth!.sub, req.auth!.name, req.auth!.role || '', 'settings', 'Update Settings', 'Updated MIHAS store configuration & website CMS.');
     saveDb(db);
+    notifyStorefrontClients('settings');
     res.json({ settings: db.settings });
   });
 
@@ -2076,10 +2506,11 @@ async function startServer(): Promise<void> {
   });
 
   // Short-lived download tickets for native HTTP browser downloads (works reliably in iframes)
+  type DownloadTarget = 'website' | 'admin-panel' | 'admin-launcher' | 'static-site';
   const downloadTickets = new Map<
     string,
     {
-      target: 'website' | 'admin-panel' | 'admin-launcher';
+      target: DownloadTarget;
       actorName: string;
       actorId: string;
       actorRole: string;
@@ -2093,8 +2524,13 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Only Super Admin or Admin can download website or admin packages.' });
       return;
     }
-    const { target } = req.body as { target?: 'website' | 'admin-panel' | 'admin-launcher' };
-    if (target !== 'website' && target !== 'admin-panel' && target !== 'admin-launcher') {
+    const { target } = req.body as { target?: DownloadTarget };
+    if (
+      target !== 'website' &&
+      target !== 'admin-panel' &&
+      target !== 'admin-launcher' &&
+      target !== 'static-site'
+    ) {
       res.status(400).json({ error: 'Invalid download package target.' });
       return;
     }
@@ -2115,9 +2551,11 @@ async function startServer(): Promise<void> {
     const filename =
       target === 'admin-launcher'
         ? 'MIHAS-Admin-Panel.html'
-        : target === 'admin-panel'
-          ? `mihas-admin-panel-${dateStamp}.zip`
-          : `mihas-website-${dateStamp}.zip`;
+        : target === 'static-site'
+          ? `mihas-static-website-${dateStamp}.zip`
+          : target === 'admin-panel'
+            ? `mihas-admin-panel-${dateStamp}.zip`
+            : `mihas-website-${dateStamp}.zip`;
     res.json({
       ticket,
       downloadUrl: `/api/admin/download/${ticket}`,
@@ -2125,7 +2563,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/api/admin/download/:ticket', (req, res) => {
+  app.get('/api/admin/download/:ticket', async (req, res) => {
     const ticket = String(req.params.ticket || '');
     if (!/^[a-f0-9]{48}$/.test(ticket)) {
       res.status(400).type('text/plain').send('Invalid download ticket.');
@@ -2142,55 +2580,103 @@ async function startServer(): Promise<void> {
       downloadTickets.delete(ticket);
     }
 
-    const db = loadDb();
-    recordAudit(
-      db,
-      entry.actorId,
-      entry.actorName,
-      entry.actorRole,
-      'settings',
-      entry.target === 'admin-launcher'
-        ? 'Download Admin Shortcut HTML'
-        : entry.target === 'admin-panel'
-          ? 'Download Admin Panel ZIP'
-          : 'Download Website ZIP',
-      `Downloaded ${entry.target} package.`
-    );
-    saveDb(db);
+    try {
+      const db = loadDb();
+      recordAudit(
+        db,
+        entry.actorId,
+        entry.actorName,
+        entry.actorRole,
+        'settings',
+        entry.target === 'admin-launcher'
+          ? 'Download Admin Shortcut HTML'
+          : entry.target === 'static-site'
+            ? 'Export Static HTML/CSS/Assets ZIP'
+            : entry.target === 'admin-panel'
+              ? 'Download Admin Panel ZIP'
+              : 'Download Website ZIP',
+        `Downloaded ${entry.target} package.`
+      );
+      saveDb(db);
 
-    if (entry.target === 'admin-launcher') {
-      const launcherPath = path.resolve(process.cwd(), 'public', 'MIHAS-Admin-Panel.html');
-      if (!launcherPath.startsWith(path.resolve(process.cwd(), 'public') + path.sep) || !fs.existsSync(launcherPath)) {
-        res.status(404).type('text/plain').send('Admin shortcut file not found.');
+      if (entry.target === 'admin-launcher') {
+        const launcherPath = path.resolve(process.cwd(), 'public', 'MIHAS-Admin-Panel.html');
+        if (!launcherPath.startsWith(path.resolve(process.cwd(), 'public') + path.sep) || !fs.existsSync(launcherPath)) {
+          res.status(404).type('text/plain').send('Admin shortcut file not found.');
+          return;
+        }
+        const htmlBuf = fs.readFileSync(launcherPath);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="MIHAS-Admin-Panel.html"');
+        res.setHeader('Content-Length', String(htmlBuf.length));
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(htmlBuf);
         return;
       }
-      const htmlBuf = fs.readFileSync(launcherPath);
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="MIHAS-Admin-Panel.html"');
-      res.setHeader('Content-Length', String(htmlBuf.length));
+
+      const entries =
+        entry.target === 'static-site'
+          ? await collectStaticWebsiteBundle(process.cwd(), buildPublicStorefrontSnapshot(db))
+          : entry.target === 'admin-panel'
+            ? collectAdminPanelFiles(process.cwd())
+            : collectProjectFiles(process.cwd());
+      const zipBuffer = createZipBuffer(entries);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const filename =
+        entry.target === 'static-site'
+          ? `mihas-static-website-${dateStamp}.zip`
+          : entry.target === 'admin-panel'
+            ? `mihas-admin-panel-${dateStamp}.zip`
+            : `mihas-website-${dateStamp}.zip`;
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', String(zipBuffer.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store');
-      res.end(htmlBuf);
+      res.end(zipBuffer);
+    } catch (err) {
+      console.error('Failed to generate export archive:', err);
+      if (!res.headersSent) {
+        res.status(500).type('text/plain').send('Failed to build export package. Please try again.');
+      }
+    }
+  });
+
+  // Direct API endpoint for Static Website HTML/CSS/Assets ZIP
+  app.get('/api/admin/export-static-site', requireEmployeeAuth(), async (req: AuthedRequest, res) => {
+    if (req.auth!.role !== 'Super Admin' && req.auth!.role !== 'Admin') {
+      res.status(403).json({ error: 'Only Super Admin or Admin can export the static website bundle.' });
       return;
     }
-
-    const entries =
-      entry.target === 'admin-panel'
-        ? collectAdminPanelFiles(process.cwd())
-        : collectProjectFiles(process.cwd());
-    const zipBuffer = createZipBuffer(entries);
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    const filename =
-      entry.target === 'admin-panel'
-        ? `mihas-admin-panel-${dateStamp}.zip`
-        : `mihas-website-${dateStamp}.zip`;
-
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Content-Length', String(zipBuffer.length));
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'no-store');
-    res.end(zipBuffer);
+    try {
+      const db = loadDb();
+      recordAudit(
+        db,
+        req.auth!.sub,
+        req.auth!.name,
+        req.auth!.role || '',
+        'settings',
+        'Export Static HTML/CSS/Assets ZIP',
+        'Packaged compiled MIHAS HTML, CSS & assets ZIP.'
+      );
+      saveDb(db);
+      const entries = await collectStaticWebsiteBundle(process.cwd(), buildPublicStorefrontSnapshot(db));
+      const zipBuffer = createZipBuffer(entries);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="mihas-static-website-${dateStamp}.zip"`);
+      res.setHeader('Content-Length', String(zipBuffer.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(zipBuffer);
+    } catch (err) {
+      console.error('Failed to build static export:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to package static website bundle.' });
+      }
+    }
   });
 
   // Download Complete Website Source Code + Assets + Database as ZIP
@@ -2273,6 +2759,7 @@ async function startServer(): Promise<void> {
     };
     saveDb(restored);
     resetDbCache();
+    notifyStorefrontClients('restore');
     res.json({ success: true, message: 'Database backup restored cleanly.' });
   });
 

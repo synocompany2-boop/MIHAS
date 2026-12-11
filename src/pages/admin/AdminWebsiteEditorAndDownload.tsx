@@ -101,7 +101,10 @@ export const AdminWebsiteEditorAndDownload: React.FC<{
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/settings', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/settings', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
       .then((r) => r.json())
       .then((d) => {
         setSettings(d.settings);
@@ -797,6 +800,22 @@ export const AdminWebsiteEditorAndDownload: React.FC<{
                 className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
               />
             </div>
+            <div>
+              <label className="font-semibold uppercase text-[#113224]">Secondary Button (EN)</label>
+              <input
+                value={cms.heroSecondaryCta}
+                onChange={(e) => updateCms('heroSecondaryCta', e.target.value)}
+                className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="font-semibold uppercase text-[#113224]">Secondary Button (BN)</label>
+              <input
+                value={cms.heroSecondaryCtaBn}
+                onChange={(e) => updateCms('heroSecondaryCtaBn', e.target.value)}
+                className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+              />
+            </div>
           </div>
         )}
 
@@ -813,6 +832,22 @@ export const AdminWebsiteEditorAndDownload: React.FC<{
                 />
               </div>
               <div>
+                <label className="font-semibold uppercase text-[#113224]">Categories Title (BN)</label>
+                <input
+                  value={cms.categoriesTitleBn}
+                  onChange={(e) => updateCms('categoriesTitleBn', e.target.value)}
+                  className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-semibold uppercase text-[#113224]">Categories Kicker</label>
+                <input
+                  value={cms.categoriesKicker}
+                  onChange={(e) => updateCms('categoriesKicker', e.target.value)}
+                  className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
                 <label className="font-semibold uppercase text-[#113224]">New Arrivals Title (EN)</label>
                 <input
                   value={cms.newArrivalsTitle}
@@ -821,10 +856,42 @@ export const AdminWebsiteEditorAndDownload: React.FC<{
                 />
               </div>
               <div>
+                <label className="font-semibold uppercase text-[#113224]">New Arrivals Title (BN)</label>
+                <input
+                  value={cms.newArrivalsTitleBn}
+                  onChange={(e) => updateCms('newArrivalsTitleBn', e.target.value)}
+                  className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-semibold uppercase text-[#113224]">New Arrivals Kicker</label>
+                <input
+                  value={cms.newArrivalsKicker}
+                  onChange={(e) => updateCms('newArrivalsKicker', e.target.value)}
+                  className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
                 <label className="font-semibold uppercase text-[#113224]">Best Sellers Title (EN)</label>
                 <input
                   value={cms.bestSellersTitle}
                   onChange={(e) => updateCms('bestSellersTitle', e.target.value)}
+                  className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-semibold uppercase text-[#113224]">Best Sellers Title (BN)</label>
+                <input
+                  value={cms.bestSellersTitleBn}
+                  onChange={(e) => updateCms('bestSellersTitleBn', e.target.value)}
+                  className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-semibold uppercase text-[#113224]">Best Sellers Kicker</label>
+                <input
+                  value={cms.bestSellersKicker}
+                  onChange={(e) => updateCms('bestSellersKicker', e.target.value)}
                   className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
                 />
               </div>
@@ -1151,6 +1218,14 @@ export const AdminWebsiteEditorAndDownload: React.FC<{
                 className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="font-semibold uppercase text-[#113224]">Newsletter Subtitle (BN)</label>
+              <input
+                value={cms.newsletterSubtitleBn}
+                onChange={(e) => updateCms('newsletterSubtitleBn', e.target.value)}
+                className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+              />
+            </div>
             <div>
               <label className="font-semibold uppercase text-[#113224]">Footer Bio (EN)</label>
               <textarea
@@ -1161,6 +1236,15 @@ export const AdminWebsiteEditorAndDownload: React.FC<{
               />
             </div>
             <div>
+              <label className="font-semibold uppercase text-[#113224]">Footer Bio (BN)</label>
+              <textarea
+                rows={2}
+                value={cms.footerTaglineBn}
+                onChange={(e) => updateCms('footerTaglineBn', e.target.value)}
+                className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+              />
+            </div>
+            <div className="sm:col-span-2">
               <label className="font-semibold uppercase text-[#113224]">Footer Copyright</label>
               <input
                 value={cms.copyrightText}

@@ -106,7 +106,7 @@ export const HomePage: React.FC = () => {
               <p className="text-xs font-semibold tracking-[0.2em] uppercase text-[#9C7934]">
                 {cms?.categoriesKicker || 'Curated Wardrobe'}
               </p>
-              <h2 className="mt-1 font-display text-3xl font-semibold text-[#113224]">
+              <h2 className="mt-1 font-display text-3xl font-semibold" style={{ color: primaryColor }}>
                 {language === 'bn'
                   ? cms?.categoriesTitleBn || t.shopByCategory
                   : cms?.categoriesTitle || t.shopByCategory}
@@ -136,7 +136,8 @@ export const HomePage: React.FC = () => {
                 key={cat.slug}
                 type="button"
                 onClick={() => navigate(`/category/${cat.slug}`)}
-                className="group flex flex-col justify-between border border-[#113224]/12 bg-[#FBF9F4] p-5 text-left transition-colors hover:border-[#C5A059] hover:bg-[#113224]"
+                style={{ borderColor: `${primaryColor}20` }}
+                className="group flex flex-col justify-between border bg-[#FBF9F4] p-5 text-left transition-colors hover:border-[#C5A059] hover:bg-[var(--mihas-forest)]"
               >
                 <span className="font-display text-xl font-semibold text-[#113224] group-hover:text-[#FBF9F4]">
                   {cat.name}
@@ -157,7 +158,7 @@ export const HomePage: React.FC = () => {
             <p className="text-xs font-semibold tracking-[0.2em] uppercase text-[#9C7934]">
               {cms?.newArrivalsKicker || 'Atelier Release'}
             </p>
-            <h2 className="mt-1 font-display text-3xl font-semibold text-[#113224] sm:text-4xl">
+            <h2 className="mt-1 font-display text-3xl font-semibold sm:text-4xl" style={{ color: primaryColor }}>
               {language === 'bn'
                 ? cms?.newArrivalsTitleBn || t.newArrivals
                 : cms?.newArrivalsTitle || t.newArrivals}
@@ -240,7 +241,7 @@ export const HomePage: React.FC = () => {
             <p className="text-xs font-semibold tracking-[0.2em] uppercase text-[#9C7934]">
               {cms?.bestSellersKicker || 'Signature Wardrobe'}
             </p>
-            <h2 className="mt-1 font-display text-3xl font-semibold text-[#113224] sm:text-4xl">
+            <h2 className="mt-1 font-display text-3xl font-semibold sm:text-4xl" style={{ color: primaryColor }}>
               {language === 'bn'
                 ? cms?.bestSellersTitleBn || t.bestSellers
                 : cms?.bestSellersTitle || t.bestSellers}
@@ -249,9 +250,10 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/category/best-sellers')}
-            className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.14em] uppercase text-[#113224] hover:text-[#9C7934] whitespace-nowrap shrink-0"
+            style={{ color: primaryColor }}
+            className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.14em] uppercase hover:text-[#9C7934] whitespace-nowrap shrink-0"
           >
-            <span>Explore Best Sellers</span>
+            <span>{language === 'bn' ? 'সেরা বিক্রিত দেখুন' : 'Explore Best Sellers'}</span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
@@ -271,18 +273,19 @@ export const HomePage: React.FC = () => {
               <p className="text-xs font-semibold tracking-[0.22em] uppercase text-[#9C7934]">
                 {cms?.storyKicker || 'Banani Atelier · Dhaka'}
               </p>
-              <h2 className="mt-2 font-display text-4xl font-semibold text-[#113224] text-balance">
-                {language === 'bn' ? cms?.storyTitleBn || t.storyTitle : cms?.storyTitle || t.storyTitle}
+              <h2 className="mt-2 font-display text-4xl font-semibold text-balance" style={{ color: primaryColor }}>
+                {language === 'bn' ? cms?.storyTitleBn || cms?.storyTitle || t.storyTitle : cms?.storyTitle || t.storyTitle}
               </h2>
               <p className="mt-4 text-base leading-relaxed text-[#162B22]/80">
-                {language === 'bn' ? cms?.storyBodyBn || t.storyBody : cms?.storyBody || t.storyBody}
+                {language === 'bn' ? cms?.storyBodyBn || cms?.storyBody || t.storyBody : cms?.storyBody || t.storyBody}
               </p>
               <button
                 type="button"
                 onClick={() => navigate('/about')}
-                className="mt-6 inline-flex items-center gap-2 border border-[#113224] px-6 py-3 text-xs font-semibold tracking-[0.14em] uppercase text-[#113224] hover:bg-[#113224] hover:text-[#FBF9F4]"
+                style={{ borderColor: primaryColor, color: primaryColor }}
+                className="mt-6 inline-flex items-center gap-2 border px-6 py-3 text-xs font-semibold tracking-[0.14em] uppercase hover:bg-[var(--mihas-forest)] hover:text-[#FBF9F4]"
               >
-                <span>Read Our Heritage</span>
+                <span>{language === 'bn' ? 'আমাদের গল্প পড়ুন' : 'Read Our Heritage'}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>

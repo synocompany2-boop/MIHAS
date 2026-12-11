@@ -188,7 +188,7 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   returnPolicySummary:
     'Unused garments with original MIHAS woven tags and packaging may be exchanged or returned within 7 days of delivery.',
   stockDeductionTrigger: 'on_confirmed',
-  enabledPaymentMethods: ['Cash on Delivery', 'bKash', 'Nagad', 'SSLCommerz'],
+  enabledPaymentMethods: ['Cash on Delivery'],
   facebookPixelId: '',
   googleAnalyticsId: '',
   cms: DEFAULT_CMS,

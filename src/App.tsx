@@ -19,7 +19,7 @@ import { AboutPage, ContactPage, FaqPage, PolicyPage } from './pages/InfoPages.t
 import { ProductDetailPage, ShopPage } from './pages/ShopAndProductPages.tsx';
 
 const MihasRouter: React.FC = () => {
-  const { route, settings, customer, customerToken } = useStore();
+  const { route, settings, customer, customerToken, customerSessionLoading } = useStore();
   const cleanPath = route.split('?')[0].replace(/\/+$/, '') || '/';
 
   useEffect(() => {
@@ -47,6 +47,21 @@ const MihasRouter: React.FC = () => {
 
   if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
     return <AdminDashboard />;
+  }
+
+  if (customerSessionLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#FBF9F4] text-[#113224]">
+        <div className="text-center space-y-2">
+          <p className="font-display text-3xl font-semibold tracking-[0.22em]">
+            {settings?.websiteName || 'MIHAS'}
+          </p>
+          <p className="text-xs uppercase tracking-[0.2em] text-[#9C7934]">
+            {settings?.tagline || 'HERITAGE IN EVERY THREAD'}
+          </p>
+        </div>
+      </div>
+    );
   }
 
   if (!customer || !customerToken) {

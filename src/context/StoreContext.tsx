@@ -23,7 +23,7 @@ interface StoreContextValue {
     sslcommerzConfigured: boolean;
   };
   loading: boolean;
-  refreshStorefront: () => Promise<void>;
+  refreshStorefront: (broadcast?: boolean) => Promise<void>;
   cart: CartItem[];
   cartOpen: boolean;
   setCartOpen: (open: boolean) => void;
@@ -38,6 +38,7 @@ interface StoreContextValue {
   customerToken: string | null;
   customer: CustomerRecord | null;
   customerOrders: Order[];
+  customerSessionLoading: boolean;
   loginCustomer: (token: string, customer: CustomerRecord) => void;
   logoutCustomer: () => void;
   refreshCustomerProfile: () => Promise<void>;
@@ -101,10 +102,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   });
 
-  // Customer auth token kept strictly in React memory (never localStorage)
+  // Customer auth token kept strictly in React memory (never localStorage); persisted across visits via HttpOnly cookie
   const [customerToken, setCustomerToken] = useState<string | null>(null);
   const [customer, setCustomer] = useState<CustomerRecord | null>(null);
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
+  const [customerSessionLoading, setCustomerSessionLoading] = useState<boolean>(true);
   const [lastOrderReceipt, setLastOrderReceipt] = useState<Order | null>(null);
   const [abandonedSessionId] = useState<string>(() => getOrCreateSessionId());
 
@@ -132,15 +134,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
-  const refreshStorefront = useCallback(async () => {
+  const refreshStorefront = useCallback(async (broadcast = false) => {
     try {
-      const res = await fetch('/api/storefront/init');
-      if (!res.ok) return;
-      const data = await res.json();
-      setProducts(data.products || []);
-      setSettings(data.settings || null);
-      setCampaigns(data.campaigns || []);
-      if (data.integrations) setGatewayStatus(data.integrations);
+      try {
+        const res = await fetch('/api/storefront/init', { cache: 'no-store' });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = await res.json();
+          setProducts(data.products || []);
+          setSettings(data.settings || null);
+          setCampaigns(data.campaigns || []);
+          if (data.integrations) setGatewayStatus(data.integrations);
+          if (broadcast) {
+            try {
+              localStorage.setItem('mihas_store_sync_ts', String(Date.now()));
+              if (typeof BroadcastChannel !== 'undefined') {
+                const bc = new BroadcastChannel('mihas-store-sync');
+                bc.postMessage({ ts: Date.now() });
+                bc.close();
+              }
+            } catch {
+              // ignore broadcast errors
+            }
+          }
+          return;
+        }
+      } catch {
+        // Fallback to static snapshot below when hosted without backend API
+      }
+
+      const staticRes = await fetch('/storefront-data.json', { cache: 'no-store' });
+      if (staticRes.ok) {
+        const staticData = await staticRes.json();
+        setProducts(staticData.products || []);
+        setSettings(staticData.settings || null);
+        setCampaigns(staticData.campaigns || []);
+      }
     } catch (err) {
       console.error('Failed to load storefront:', err);
     } finally {
@@ -151,6 +180,77 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     void refreshStorefront();
   }, [refreshStorefront]);
+
+  // Real-time synchronization across Admin & Customer tabs and across devices
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshStorefront();
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'mihas_store_sync_ts') {
+        void refreshStorefront();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    window.addEventListener('storage', onStorage);
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('mihas-store-sync');
+        bc.onmessage = () => {
+          void refreshStorefront();
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
+    let eventSource: EventSource | null = null;
+    let firstEvent = true;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        eventSource = new EventSource('/api/storefront/events');
+        eventSource.onmessage = () => {
+          if (firstEvent) {
+            firstEvent = false;
+            return;
+          }
+          void refreshStorefront();
+        };
+        eventSource.onerror = () => {
+          // On static hosting where SSE endpoint is absent, close cleanly instead of spinning
+          if (eventSource && eventSource.readyState === EventSource.CLOSED) {
+            eventSource.close();
+          }
+        };
+      } catch {
+        eventSource = null;
+      }
+    }
+
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.removeEventListener('storage', onStorage);
+      if (bc) bc.close();
+      if (eventSource) eventSource.close();
+    };
+  }, [refreshStorefront]);
+
+  // Apply Admin theme colors dynamically to CSS custom properties
+  useEffect(() => {
+    const cms = settings?.cms;
+    if (!cms) return;
+    const root = document.documentElement.style;
+    if (cms.primaryColor) root.setProperty('--mihas-forest', cms.primaryColor);
+    if (cms.accentColor) root.setProperty('--mihas-gold', cms.accentColor);
+    if (cms.backgroundColor) root.setProperty('--mihas-ivory', cms.backgroundColor);
+    if (cms.textColor) root.setProperty('--mihas-dark-green', cms.textColor);
+  }, [settings]);
 
   useEffect(() => {
     try {
@@ -242,7 +342,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const refreshCustomerProfile = useCallback(async () => {
-    if (!customerToken) return;
+    if (!customerToken || customerToken.startsWith('static-')) return;
     try {
       const res = await fetch('/api/account/me', {
         headers: { Authorization: `Bearer ${customerToken}` },
@@ -263,6 +363,73 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (cust.wishlist && cust.wishlist.length > 0) {
       setWishlist((prev) => Array.from(new Set([...prev, ...cust.wishlist])));
     }
+    if (token.startsWith('static-')) {
+      try {
+        localStorage.setItem(
+          'mihas_static_visitor_v1',
+          JSON.stringify({ name: cust.name, mobile: cust.mobile })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const restoreSession = async () => {
+      try {
+        const res = await fetch('/api/auth/customer-session');
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json();
+          if (!cancelled && data.authenticated && data.token && data.customer) {
+            setCustomerToken(data.token);
+            setCustomer(data.customer);
+            setCustomerOrders(data.orders || []);
+            if (Array.isArray(data.customer.wishlist) && data.customer.wishlist.length > 0) {
+              setWishlist((prev) => Array.from(new Set([...prev, ...data.customer.wishlist])));
+            }
+          }
+          return;
+        }
+      } catch {
+        // ignore network errors
+      }
+
+      // Static-host fallback only when backend /api/auth/customer-session is absent
+      try {
+        const raw = localStorage.getItem('mihas_static_visitor_v1');
+        if (raw && !cancelled) {
+          const parsed = JSON.parse(raw) as { name?: string; mobile?: string };
+          if (parsed.name && parsed.mobile) {
+            setCustomerToken(`static-${Date.now()}`);
+            setCustomer({
+              id: `cust-static-${Date.now()}`,
+              name: parsed.name,
+              mobile: parsed.mobile,
+              hasAccount: true,
+              totalOrders: 0,
+              totalSpending: 0,
+              segment: 'New',
+              notes: [],
+              complaints: [],
+              wishlist: [],
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    void restoreSession().finally(() => {
+      if (!cancelled) setCustomerSessionLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -272,6 +439,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [customerToken, refreshCustomerProfile]);
 
   const logoutCustomer = useCallback(() => {
+    void fetch('/api/auth/customer-logout', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    }).catch(() => undefined);
+    try {
+      localStorage.removeItem('mihas_static_visitor_v1');
+    } catch {
+      // ignore
+    }
     setCustomerToken(null);
     setCustomer(null);
     setCustomerOrders([]);
@@ -307,6 +483,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         customerToken,
         customer,
         customerOrders,
+        customerSessionLoading,
         loginCustomer,
         logoutCustomer,
         refreshCustomerProfile,

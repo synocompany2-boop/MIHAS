@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Printer } from 'lucide-react';
+import { Download, FileArchive, Globe, Printer, Server } from 'lucide-react';
 import type {
   AbandonedCartRecord,
   AuditLogEntry,
@@ -355,20 +355,30 @@ export const AdminCourierAndPaymentsTab: React.FC<{ token: string }> = ({ token 
         </p>
       </div>
 
-      {/* Integration Status Cards */}
+      {/* Integration & Payment Status Cards */}
       {integrations && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
           {[
-            { label: 'Pathao Courier API', ok: integrations.pathaoConfigured },
-            { label: 'Steadfast Courier API', ok: integrations.steadfastConfigured },
-            { label: 'bKash Merchant', ok: integrations.bkashConfigured },
-            { label: 'Nagad Merchant', ok: integrations.nagadConfigured },
-            { label: 'SSLCommerz', ok: integrations.sslcommerzConfigured },
+            {
+              label: 'Cash on Delivery (COD)',
+              ok: true,
+              status: 'Active Nationwide',
+            },
+            {
+              label: 'Pathao Courier API',
+              ok: integrations.pathaoConfigured,
+              status: integrations.pathaoConfigured ? 'Credentials Active' : 'Manual Consignment Ready',
+            },
+            {
+              label: 'Steadfast Courier API',
+              ok: integrations.steadfastConfigured,
+              status: integrations.steadfastConfigured ? 'Credentials Active' : 'Manual Consignment Ready',
+            },
           ].map((item) => (
             <div key={item.label} className="border border-[#113224]/12 bg-white p-3.5">
               <p className="font-semibold text-[#113224]">{item.label}</p>
-              <p className={`mt-1 ${item.ok ? 'text-emerald-700' : 'text-amber-700'}`}>
-                {item.ok ? 'Credentials Active' : 'Awaiting API Credentials'}
+              <p className={`mt-1 ${item.ok ? 'text-emerald-700 font-semibold' : 'text-amber-700'}`}>
+                {item.status}
               </p>
             </div>
           ))}
@@ -1361,9 +1371,21 @@ export const AdminSettingsTab: React.FC<{ token: string; onSettingsSaved: () => 
 }) => {
   const [settings, setSettings] = useState<StoreSettings | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [exportingTarget, setExportingTarget] = useState<'static-site' | 'website' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [readyExport, setReadyExport] = useState<{
+    url: string;
+    filename: string;
+    label: string;
+  } | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/settings', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('/api/admin/settings', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
       .then((r) => r.json())
       .then((d) => setSettings(d.settings));
   }, [token]);
@@ -1372,21 +1394,75 @@ export const AdminSettingsTab: React.FC<{ token: string; onSettingsSaved: () => 
     e.preventDefault();
     if (!settings) return;
     setSavedMsg(null);
+    setSaveError(null);
     const res = await fetch('/api/admin/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(settings),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
+      if (data.settings) setSettings(data.settings);
       setSavedMsg('MIHAS configuration updated and synchronized with storefront.');
       onSettingsSaved();
+    } else {
+      setSaveError(data.error || 'Could not save store configuration.');
+    }
+  };
+
+  const handleExportWebsiteZip = async (target: 'static-site' | 'website') => {
+    setExportingTarget(target);
+    setExportError(null);
+    setExportStatus(null);
+    try {
+      const res = await fetch('/api/admin/download-ticket', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ target }),
+      });
+      const data = (await res.json()) as {
+        downloadUrl?: string;
+        filename?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.downloadUrl || !data.filename) {
+        setExportError(data.error || 'Could not package website archive.');
+        return;
+      }
+      const label =
+        target === 'static-site'
+          ? 'Static Hosting Bundle (HTML, CSS & Assets)'
+          : 'Full-Stack Website Source & Server';
+      setReadyExport({ url: data.downloadUrl, filename: data.filename, label });
+
+      const a = document.createElement('a');
+      a.href = data.downloadUrl;
+      a.download = data.filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(() => {
+        a.remove();
+      }, 1500);
+
+      setExportStatus(
+        `${label} ZIP archive is downloading (${data.filename}). If your browser blocks auto-download, use the Save button below.`
+      );
+    } catch {
+      setExportError('Network error while packaging website ZIP archive.');
+    } finally {
+      setExportingTarget(null);
     }
   };
 
   if (!settings) return <div className="p-8 text-sm">Loading store configuration...</div>;
 
   return (
-    <form onSubmit={handleSave} className="space-y-6 border border-[#113224]/12 bg-white p-7 text-xs">
+    <div className="space-y-6">
+      <form onSubmit={handleSave} className="space-y-6 border border-[#113224]/12 bg-white p-7 text-xs">
       <div className="flex items-center justify-between border-b border-[#113224]/15 pb-4">
         <div>
           <h2 className="font-display text-3xl font-semibold text-[#113224]">
@@ -1405,6 +1481,7 @@ export const AdminSettingsTab: React.FC<{ token: string; onSettingsSaved: () => 
       </div>
 
       {savedMsg && <p className="bg-emerald-50 p-3 text-emerald-800">{savedMsg}</p>}
+      {saveError && <p className="bg-red-50 p-3 text-red-800">{saveError}</p>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
@@ -1439,11 +1516,21 @@ export const AdminSettingsTab: React.FC<{ token: string; onSettingsSaved: () => 
             className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
           />
         </div>
-        <div className="sm:col-span-2">
-          <label className="font-semibold uppercase text-[#113224]">Announcement Bar Copy</label>
+        <div>
+          <label className="font-semibold uppercase text-[#113224]">Announcement Bar Copy (EN)</label>
           <input
             value={settings.announcementText}
             onChange={(e) => setSettings({ ...settings, announcementText: e.target.value })}
+            className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
+          />
+        </div>
+        <div>
+          <label className="font-semibold uppercase text-[#113224]">Announcement Bar Copy (BN)</label>
+          <input
+            value={settings.cms.announcementTextBn}
+            onChange={(e) =>
+              setSettings({ ...settings, cms: { ...settings.cms, announcementTextBn: e.target.value } })
+            }
             className="mt-1 w-full border border-[#113224]/25 px-3 py-2"
           />
         </div>
@@ -1520,5 +1607,117 @@ export const AdminSettingsTab: React.FC<{ token: string; onSettingsSaved: () => 
         </div>
       </div>
     </form>
+
+    {/* Package & Export Website ZIP for Hosting Anywhere */}
+    <div className="border border-[#C5A059]/60 bg-[#113224] p-7 text-[#FBF9F4] space-y-5 text-xs">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="max-w-2xl space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#E2C483]">
+            Portable Website Export · Host Anywhere
+          </p>
+          <h3 className="font-display text-2xl font-semibold">
+            Package &amp; Export Entire Website (.zip)
+          </h3>
+          <p className="text-[#FBF9F4]/80 leading-relaxed">
+            Bundle your compiled HTML, CSS, JavaScript, brand logos, hero imagery, product photography,
+            and active storefront catalog into a downloadable ZIP archive ready to upload to cPanel,
+            Netlify, Vercel, GitHub Pages, Cloudflare Pages, or any web server.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={exportingTarget !== null}
+            onClick={() => void handleExportWebsiteZip('static-site')}
+            className="inline-flex items-center gap-2 bg-[#C5A059] px-5 py-3 text-xs font-bold uppercase tracking-wider text-[#0B2319] hover:bg-[#E2C483] disabled:opacity-50"
+          >
+            <Globe className="h-4 w-4" />
+            <span>
+              {exportingTarget === 'static-site'
+                ? 'Building HTML/CSS/Assets...'
+                : 'Export HTML, CSS & Assets (.zip)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={exportingTarget !== null}
+            onClick={() => void handleExportWebsiteZip('website')}
+            className="inline-flex items-center gap-2 border border-[#E2C483]/70 bg-[#0B2319] px-4 py-3 text-xs font-semibold uppercase tracking-wider text-[#E2C483] hover:bg-[#E2C483] hover:text-[#0B2319] disabled:opacity-50"
+          >
+            <Server className="h-4 w-4" />
+            <span>
+              {exportingTarget === 'website'
+                ? 'Packaging Full Source...'
+                : 'Export Full Source + Server (.zip)'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {exportError && (
+        <div className="border border-red-400/60 bg-red-950/60 px-4 py-3 text-red-200">
+          {exportError}
+        </div>
+      )}
+
+      {exportStatus && (
+        <div className="border border-emerald-400/50 bg-emerald-950/40 px-4 py-3 text-emerald-200">
+          {exportStatus}
+        </div>
+      )}
+
+      {readyExport && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-[#E2C483] bg-[#0B2319] p-4">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-[#E2C483] flex items-center gap-1.5">
+              <FileArchive className="h-4 w-4" />
+              <span>
+                {readyExport.label}:{' '}
+                <span className="font-mono-tabular text-white">{readyExport.filename}</span>
+              </span>
+            </p>
+            <p className="text-[#FBF9F4]/70">
+              Direct download link active for 2 minutes. Click Save if the download prompt did not open automatically.
+            </p>
+          </div>
+          <a
+            href={readyExport.url}
+            download={readyExport.filename}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 bg-[#E2C483] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0B2319] hover:bg-[#C5A059]"
+          >
+            <Download className="h-4 w-4" />
+            <span>Save {readyExport.filename}</span>
+          </a>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-3 border-t border-[#FBF9F4]/15 pt-4 sm:grid-cols-2 text-[11px] text-[#FBF9F4]/75">
+        <div className="border border-[#FBF9F4]/15 bg-[#0B2319]/60 p-3.5 space-y-1">
+          <p className="font-semibold uppercase tracking-wider text-[#E2C483]">
+            Static Hosting Bundle (HTML, CSS &amp; Assets)
+          </p>
+          <p>
+            Includes <code className="text-white">index.html</code>, compiled CSS &amp; JS bundles,
+            all brand/product images, <code className="text-white">storefront-data.json</code>,{' '}
+            <code className="text-white">_redirects</code>, and <code className="text-white">.htaccess</code>.
+            Unzip and upload directly to cPanel <code className="text-white">public_html</code>, Netlify, Vercel, or Cloudflare Pages.
+          </p>
+        </div>
+        <div className="border border-[#FBF9F4]/15 bg-[#0B2319]/60 p-3.5 space-y-1">
+          <p className="font-semibold uppercase tracking-wider text-[#E2C483]">
+            Full-Stack Source + Node Server
+          </p>
+          <p>
+            Includes complete React + Express source code, live order processing, CRM, accounting,
+            admin console, and one-click startup launchers (<code className="text-white">START-WEBSITE.bat</code>) for VPS or cloud hosting.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
   );
 };

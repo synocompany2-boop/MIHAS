@@ -16,13 +16,16 @@ import type { PublicProduct } from '../types/mihas.ts';
 import { MihasLogo } from './MihasLogo.tsx';
 
 export const ProductCard: React.FC<{ product: PublicProduct }> = ({ product }) => {
-  const { navigate, language, wishlist, toggleWishlist } = useStore();
+  const { navigate, language, wishlist, toggleWishlist, settings } = useStore();
   const [imgError, setImgError] = useState(false);
   const isWishlisted = wishlist.includes(product.id);
   const activePrice =
     product.discountPrice && product.discountPrice < product.sellingPrice
       ? product.discountPrice
       : product.sellingPrice;
+  const primaryColor = settings?.cms?.primaryColor || '#113224';
+  const accentColor = settings?.cms?.accentColor || '#C5A059';
+  const brandName = settings?.websiteName || 'MIHAS';
 
   const displayName = language === 'bn' ? product.nameBn : product.name;
 
@@ -44,8 +47,13 @@ export const ProductCard: React.FC<{ product: PublicProduct }> = ({ product }) =
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             />
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#113224] to-[#162B22] p-6 text-center text-[#FBF9F4]">
-              <span className="font-display text-xl tracking-[0.2em] text-[#C5A059]">MIHAS</span>
+            <div
+              className="flex h-full w-full flex-col items-center justify-center p-6 text-center text-[#FBF9F4]"
+              style={{ backgroundColor: primaryColor }}
+            >
+              <span className="font-display text-xl tracking-[0.2em]" style={{ color: accentColor }}>
+                {brandName}
+              </span>
               <span className="mt-2 text-xs text-[#FBF9F4]/80">{displayName}</span>
             </div>
           )}
@@ -78,7 +86,8 @@ export const ProductCard: React.FC<{ product: PublicProduct }> = ({ product }) =
           <button
             type="button"
             onClick={() => navigate(`/product/${product.slug}`)}
-            className="mt-2 block text-left font-display text-xl font-semibold leading-snug text-[#113224] transition-colors hover:text-[#9C7934]"
+            className="mt-2 block text-left font-display text-xl font-semibold leading-snug transition-colors hover:opacity-80"
+            style={{ color: primaryColor }}
           >
             {displayName}
           </button>
@@ -86,7 +95,7 @@ export const ProductCard: React.FC<{ product: PublicProduct }> = ({ product }) =
 
         <div className="mt-4 flex items-baseline justify-between border-t border-[#113224]/10 pt-3">
           <div className="flex items-baseline gap-2.5 font-mono-tabular">
-            <span className="text-base font-semibold text-[#113224]">
+            <span className="text-base font-semibold" style={{ color: primaryColor }}>
               ৳{activePrice.toLocaleString()}
             </span>
             {product.discountPrice && product.discountPrice < product.sellingPrice && (
@@ -99,7 +108,8 @@ export const ProductCard: React.FC<{ product: PublicProduct }> = ({ product }) =
           <button
             type="button"
             onClick={() => navigate(`/product/${product.slug}`)}
-            className="text-xs font-semibold tracking-[0.12em] uppercase text-[#113224] underline decoration-[#C5A059] underline-offset-4 transition-colors hover:text-[#9C7934] whitespace-nowrap shrink-0"
+            className="text-xs font-semibold tracking-[0.12em] uppercase underline underline-offset-4 transition-colors hover:opacity-75 whitespace-nowrap shrink-0"
+            style={{ color: primaryColor, textDecorationColor: accentColor }}
           >
             {language === 'bn' ? 'দেখুন' : 'View'}
           </button>
@@ -150,6 +160,7 @@ export const StoreHeader: React.FC = () => {
           <span className="truncate">
             {language === 'bn'
               ? settings?.cms?.announcementTextBn ||
+                settings?.announcementText ||
                 '৫,০০০ টাকার বেশি অর্ডারে সারাদেশে ফ্রি ডেলিভারি · বাংলাদেশে তৈরি'
               : settings?.announcementText ||
                 'Complimentary nationwide delivery on orders above ৳5,000 · Crafted in Bangladesh'}
@@ -558,7 +569,8 @@ export const CartDrawer: React.FC = () => {
                   setCartOpen(false);
                   navigate('/checkout');
                 }}
-                className="bg-[#113224] px-4 py-3 text-xs font-semibold tracking-[0.14em] uppercase text-[#FBF9F4] hover:bg-[#0B2319]"
+                style={{ backgroundColor: settings?.cms?.primaryColor || '#113224' }}
+                className="px-4 py-3 text-xs font-semibold tracking-[0.14em] uppercase text-[#FBF9F4] hover:opacity-90"
               >
                 Checkout
               </button>
@@ -573,6 +585,21 @@ export const CartDrawer: React.FC = () => {
 export const StoreFooter: React.FC = () => {
   const { navigate, settings, language } = useStore();
   const cms = settings?.cms;
+  const visibleCategories = (cms?.categoryCards || []).filter((c) => c.visible);
+  const collectionLinks =
+    visibleCategories.length > 0
+      ? [
+          { label: language === 'bn' ? 'সকল পণ্য' : 'All Products', path: '/shop' },
+          ...visibleCategories.map((c) => ({ label: c.name, path: `/category/${c.slug}` })),
+        ]
+      : [
+          { label: 'All Products', path: '/shop' },
+          { label: 'Panjabi', path: '/category/panjabi' },
+          { label: 'Dress & Resort Shirts', path: '/category/shirts' },
+          { label: 'Raw Selvedge Denim', path: '/category/denim-pants' },
+          { label: 'Gabardine & Trousers', path: '/category/gabardine-pants' },
+          { label: 'Supima T-Shirts', path: '/category/t-shirts' },
+        ];
 
   return (
     <footer
@@ -585,6 +612,7 @@ export const StoreFooter: React.FC = () => {
           <p className="mt-5 text-sm leading-relaxed text-[#FBF9F4]/75">
             {language === 'bn'
               ? cms?.footerTaglineBn ||
+                cms?.footerTagline ||
                 'ঢাকার অভিজাত মেন্সওয়্যার হাউস। প্রতিটি সুতোয় ঐতিহ্য, পরিপাটি টেইলারিং এবং প্রাকৃতিক ফ্যাব্রিক।'
               : cms?.footerTagline ||
                 'Bangladesh’s bespoke menswear house dedicated to heritage textiles, architectural tailoring, and enduring natural fibers.'}
@@ -592,19 +620,15 @@ export const StoreFooter: React.FC = () => {
           <p className="mt-4 text-xs text-[#E2C483]">
             {settings?.businessAddress || 'House 42, Road 11, Banani, Dhaka 1213'}
           </p>
+          {settings?.contactPhone && (
+            <p className="mt-1 text-xs font-mono-tabular text-[#FBF9F4]/75">{settings.contactPhone}</p>
+          )}
         </div>
 
         <div>
           <h3 className="font-display text-lg font-semibold text-[#E2C483]">Collections</h3>
           <ul className="mt-4 space-y-2.5 text-sm text-[#FBF9F4]/80">
-            {[
-              { label: 'All Products', path: '/shop' },
-              { label: 'Panjabi', path: '/category/panjabi' },
-              { label: 'Dress & Resort Shirts', path: '/category/shirts' },
-              { label: 'Raw Selvedge Denim', path: '/category/denim-pants' },
-              { label: 'Gabardine & Trousers', path: '/category/gabardine-pants' },
-              { label: 'Supima T-Shirts', path: '/category/t-shirts' },
-            ].map((item) => (
+            {collectionLinks.map((item) => (
               <li key={item.path}>
                 <button
                   type="button"

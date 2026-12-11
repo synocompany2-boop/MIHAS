@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Edit2, Plus, X } from 'lucide-react';
+import { Edit2, Plus, Trash2, Upload, X } from 'lucide-react';
 import type {
   AdminProduct,
   CollectionTag,
@@ -19,6 +19,8 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AdminProduct | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [uploadingImg, setUploadingImg] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -36,6 +38,7 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
     imagesText: '/src/assets/images/product_panjabi_emerald_1797006530435.jpg',
     videoUrl: '',
     description: '',
+    descriptionBn: '',
     fabric: '100% Combed Cotton',
     care: 'Gentle cold wash inside out.',
     supplierId: '',
@@ -46,6 +49,7 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/products', {
       headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
     });
     if (res.ok) {
       const data = await res.json();
@@ -76,6 +80,7 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
       imagesText: '/src/assets/images/product_panjabi_emerald_1797006530435.jpg',
       videoUrl: '',
       description: '',
+      descriptionBn: '',
       fabric: '100% Combed Cotton',
       care: 'Gentle cold wash inside out.',
       supplierId: suppliers[0]?.id || '',
@@ -93,7 +98,7 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
       nameBn: p.nameBn,
       sku: p.sku,
       category: p.category,
-      collections: p.collections,
+      collections: p.collections || [],
       purchasePrice: p.purchasePrice,
       sellingPrice: p.sellingPrice,
       discountPrice: p.discountPrice ? String(p.discountPrice) : '',
@@ -103,6 +108,7 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
       imagesText: p.images.join(', '),
       videoUrl: p.videoUrl || '',
       description: p.description,
+      descriptionBn: p.descriptionBn || '',
       fabric: p.fabric,
       care: p.care,
       supplierId: p.supplierId,
@@ -112,6 +118,59 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
     setModalOpen(true);
   };
 
+  const toggleCollection = (tag: CollectionTag) => {
+    setForm((prev) => ({
+      ...prev,
+      collections: prev.collections.includes(tag)
+        ? prev.collections.filter((c) => c !== tag)
+        : [...prev.collections, tag],
+    }));
+  };
+
+  const handleProductImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImg(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const res = await fetch('/api/admin/upload-image', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ filename: file.name, dataUrl: reader.result }),
+        });
+        const data = await res.json();
+        if (res.ok && data.url) {
+          setForm((prev) => {
+            const existing = prev.imagesText
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            return { ...prev, imagesText: [data.url, ...existing].join(', ') };
+          });
+        }
+      } finally {
+        setUploadingImg(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDelete = async (id: string) => {
+    const res = await fetch(`/api/admin/products/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      setConfirmDeleteId(null);
+      await load();
+      onProductsChanged();
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -119,15 +178,19 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
     const colors = form.colorsText.split(',').map((c) => c.trim()).filter(Boolean);
     const images = form.imagesText.split(',').map((i) => i.trim()).filter(Boolean);
 
-    const variantStock: Record<string, number> = editing ? { ...editing.variantStock } : {};
+    const variantStock: Record<string, number> = {};
     for (const sz of sizes) {
       for (const cl of colors) {
         const key = `${sz}__${cl}`;
-        if (variantStock[key] === undefined) {
+        if (editing && editing.variantStock[key] !== undefined) {
+          variantStock[key] = editing.variantStock[key];
+        } else {
           variantStock[key] = Math.max(0, Number(form.defaultStockPerVariant) || 0);
         }
       }
     }
+
+    const parsedDiscount = form.discountPrice.trim() ? Number(form.discountPrice) : null;
 
     const payload = {
       name: form.name,
@@ -137,13 +200,14 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
       collections: form.collections,
       purchasePrice: Number(form.purchasePrice),
       sellingPrice: Number(form.sellingPrice),
-      discountPrice: form.discountPrice ? Number(form.discountPrice) : undefined,
+      discountPrice: parsedDiscount,
       sizes,
       colors,
       variantStock,
       images,
       videoUrl: form.videoUrl || undefined,
       description: form.description,
+      descriptionBn: form.descriptionBn,
       fabric: form.fabric,
       care: form.care,
       supplierId: form.supplierId,
@@ -237,7 +301,7 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
                     {p.totalStock}
                   </td>
                   <td className="px-4 py-3 uppercase text-[10px] font-semibold">{p.status}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => openEdit(p)}
@@ -245,6 +309,24 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
                     >
                       <Edit2 className="h-3 w-3" /> Edit
                     </button>
+                    {confirmDeleteId === p.id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(p.id)}
+                        className="inline-flex items-center gap-1 bg-red-700 px-2.5 py-1 text-xs font-semibold text-white"
+                      >
+                        Confirm Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(p.id)}
+                        className="inline-flex items-center gap-1 border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50"
+                        aria-label={`Delete ${p.name}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               );
@@ -300,29 +382,54 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
                   )
                 )}
               </select>
-              <input
-                type="number"
-                required
-                value={form.purchasePrice}
-                onChange={(e) => setForm({ ...form, purchasePrice: Number(e.target.value) })}
-                placeholder="Purchase Price (Admin Only) *"
-                className="border border-[#113224]/25 px-3 py-2"
-              />
-              <input
-                type="number"
-                required
-                value={form.sellingPrice}
-                onChange={(e) => setForm({ ...form, sellingPrice: Number(e.target.value) })}
-                placeholder="Selling Price (BDT) *"
-                className="border border-[#113224]/25 px-3 py-2"
-              />
-              <input
-                type="number"
-                value={form.discountPrice}
-                onChange={(e) => setForm({ ...form, discountPrice: e.target.value })}
-                placeholder="Discount Price (Optional)"
-                className="border border-[#113224]/25 px-3 py-2"
-              />
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-[#162B22]/70 mb-1">
+                  Purchase Price (Admin Only) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  value={form.purchasePrice}
+                  onChange={(e) => setForm({ ...form, purchasePrice: Number(e.target.value) })}
+                  className="w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-[#162B22]/70 mb-1">
+                  Selling Price (BDT) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  value={form.sellingPrice}
+                  onChange={(e) => setForm({ ...form, sellingPrice: Number(e.target.value) })}
+                  className="w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-[#162B22]/70 mb-1">
+                  Discount Price (Clear to remove)
+                </label>
+                <input
+                  type="number"
+                  value={form.discountPrice}
+                  onChange={(e) => setForm({ ...form, discountPrice: e.target.value })}
+                  placeholder="Optional"
+                  className="w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-[#162B22]/70 mb-1">
+                  Default Stock for New Variants
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.defaultStockPerVariant}
+                  onChange={(e) => setForm({ ...form, defaultStockPerVariant: Number(e.target.value) })}
+                  className="w-full border border-[#113224]/25 px-3 py-2"
+                />
+              </div>
               <select
                 value={form.supplierId}
                 onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
@@ -333,6 +440,15 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
                     Supplier: {s.name}
                   </option>
                 ))}
+              </select>
+              <select
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value as ProductStatus })}
+                className="border border-[#113224]/25 px-3 py-2"
+              >
+                <option value="active">Status: Active (Visible)</option>
+                <option value="draft">Status: Draft (Hidden)</option>
+                <option value="archived">Status: Archived (Hidden)</option>
               </select>
               <input
                 value={form.sizesText}
@@ -346,11 +462,37 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
                 placeholder="Colors (comma separated)"
                 className="border border-[#113224]/25 px-3 py-2"
               />
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-4 border border-[#113224]/15 bg-[#FBF9F4] px-3 py-2">
+                <span className="font-semibold uppercase text-[#113224]">Storefront Collections:</span>
+                {(['New Arrivals', 'Best Sellers', 'Special Offers'] as CollectionTag[]).map((tag) => (
+                  <label key={tag} className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.collections.includes(tag)}
+                      onChange={() => toggleCollection(tag)}
+                    />
+                    <span>{tag}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="sm:col-span-2 flex items-center gap-2">
+                <input
+                  value={form.imagesText}
+                  onChange={(e) => setForm({ ...form, imagesText: e.target.value })}
+                  placeholder="Image URLs (comma separated)"
+                  className="flex-1 border border-[#113224]/25 px-3 py-2"
+                />
+                <label className="inline-flex cursor-pointer items-center gap-1.5 border border-[#113224] bg-[#FBF9F4] px-3 py-2 font-semibold text-[#113224] hover:bg-[#113224] hover:text-white whitespace-nowrap">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{uploadingImg ? 'Uploading...' : 'Upload Photo'}</span>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleProductImageUpload} />
+                </label>
+              </div>
               <input
-                value={form.imagesText}
-                onChange={(e) => setForm({ ...form, imagesText: e.target.value })}
-                placeholder="Image URLs (comma separated)"
-                className="border border-[#113224]/25 px-3 py-2 sm:col-span-2"
+                value={form.fabric}
+                onChange={(e) => setForm({ ...form, fabric: e.target.value })}
+                placeholder="Fabric Composition"
+                className="border border-[#113224]/25 px-3 py-2"
               />
               <input
                 value={form.videoUrl}
@@ -358,21 +500,19 @@ export const AdminProductsTab: React.FC<{ token: string; onProductsChanged: () =
                 placeholder="Product Video URL (Optional)"
                 className="border border-[#113224]/25 px-3 py-2"
               />
-              <select
-                value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value as ProductStatus })}
-                className="border border-[#113224]/25 px-3 py-2"
-              >
-                <option value="active">Status: Active</option>
-                <option value="draft">Status: Draft</option>
-                <option value="archived">Status: Archived</option>
-              </select>
               <textarea
-                rows={3}
+                rows={2}
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                placeholder="Editorial product description"
-                className="border border-[#113224]/25 px-3 py-2 sm:col-span-2"
+                placeholder="Product Description (English)"
+                className="border border-[#113224]/25 px-3 py-2"
+              />
+              <textarea
+                rows={2}
+                value={form.descriptionBn}
+                onChange={(e) => setForm({ ...form, descriptionBn: e.target.value })}
+                placeholder="Product Description (Bengali)"
+                className="border border-[#113224]/25 px-3 py-2"
               />
               <button
                 type="submit"

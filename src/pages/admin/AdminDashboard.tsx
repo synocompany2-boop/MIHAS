@@ -176,6 +176,10 @@ export const AdminDashboard: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              void fetch('/api/admin/logout', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+              }).catch(() => undefined);
               setToken(null);
               setEmployee(null);
             }}
@@ -239,13 +243,13 @@ export const AdminDashboard: React.FC = () => {
         <main className="flex-1 p-6 lg:p-8">
           {currentTab === 'overview' && <AdminOverviewTab token={token} />}
           {currentTab === 'orders' && (
-            <AdminOrdersTab token={token} onOrderChanged={() => void refreshStorefront()} />
+            <AdminOrdersTab token={token} onOrderChanged={() => void refreshStorefront(true)} />
           )}
           {currentTab === 'products' && (
-            <AdminProductsTab token={token} onProductsChanged={() => void refreshStorefront()} />
+            <AdminProductsTab token={token} onProductsChanged={() => void refreshStorefront(true)} />
           )}
           {currentTab === 'inventory' && (
-            <AdminInventoryTab token={token} onInventoryChanged={() => void refreshStorefront()} />
+            <AdminInventoryTab token={token} onInventoryChanged={() => void refreshStorefront(true)} />
           )}
           {currentTab === 'accounting' && <AdminAccountingTab token={token} />}
           {currentTab === 'courier' && <AdminCourierAndPaymentsTab token={token} />}
@@ -256,11 +260,11 @@ export const AdminDashboard: React.FC = () => {
             <AdminWebsiteEditorAndDownload
               token={token}
               isSuperAdmin={employee.role === 'Super Admin'}
-              onSaved={() => void refreshStorefront()}
+              onSaved={() => void refreshStorefront(true)}
             />
           )}
           {currentTab === 'settings' && (
-            <AdminSettingsTab token={token} onSettingsSaved={() => void refreshStorefront()} />
+            <AdminSettingsTab token={token} onSettingsSaved={() => void refreshStorefront(true)} />
           )}
         </main>
       </div>

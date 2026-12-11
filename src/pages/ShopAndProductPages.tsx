@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Film, Heart, Search, ShoppingBag, SlidersHorizontal } from 'lucide-react';
 import { useStore } from '../context/StoreContext.tsx';
 import { COPY } from '../data/bdLocations.ts';
@@ -21,7 +21,7 @@ const SLUG_TO_FILTER: Record<
 };
 
 export const ShopPage: React.FC<{ categorySlug?: string }> = ({ categorySlug }) => {
-  const { products, language, navigate } = useStore();
+  const { products, language, navigate, settings } = useStore();
   const initialQuery = new URLSearchParams(window.location.search).get('q') || '';
   const mapped = categorySlug ? SLUG_TO_FILTER[categorySlug] : undefined;
 
@@ -30,6 +30,12 @@ export const ShopPage: React.FC<{ categorySlug?: string }> = ({ categorySlug }) 
   const [selectedCollection, setSelectedCollection] = useState<string>(mapped?.collection || 'All');
   const [selectedSize, setSelectedSize] = useState<string>('All');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
+
+  useEffect(() => {
+    const nextMapped = categorySlug ? SLUG_TO_FILTER[categorySlug] : undefined;
+    setSelectedCategory(nextMapped?.category || 'All');
+    setSelectedCollection(nextMapped?.collection || 'All');
+  }, [categorySlug]);
 
   const allSizes = useMemo(() => {
     const s = new Set<string>();
@@ -72,10 +78,13 @@ export const ShopPage: React.FC<{ categorySlug?: string }> = ({ categorySlug }) 
     <div className="mx-auto max-w-[1440px] px-6 py-12 lg:px-8">
       <div className="border-b border-[#113224]/15 pb-8">
         <p className="text-xs font-semibold tracking-[0.22em] uppercase text-[#9C7934]">
-          MIHAS Menswear Catalog
+          {settings?.websiteName || 'MIHAS'} Menswear Catalog
         </p>
         <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
-          <h1 className="font-display text-4xl font-semibold text-[#113224]">
+          <h1
+            className="font-display text-4xl font-semibold"
+            style={{ color: settings?.cms?.primaryColor || '#113224' }}
+          >
             {mapped?.title || COPY[language].allProducts}
           </h1>
           <p className="font-mono-tabular text-xs text-[#162B22]/65">
@@ -189,8 +198,9 @@ export const ShopPage: React.FC<{ categorySlug?: string }> = ({ categorySlug }) 
 };
 
 export const ProductDetailPage: React.FC<{ slug: string }> = ({ slug }) => {
-  const { products, navigate, addToCart, wishlist, toggleWishlist, language } = useStore();
+  const { products, navigate, addToCart, wishlist, toggleWishlist, language, settings } = useStore();
   const product = products.find((p) => p.slug === slug || p.id === slug);
+  const primaryColor = settings?.cms?.primaryColor || '#113224';
 
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
   const [showVideo, setShowVideo] = useState(false);
@@ -198,6 +208,15 @@ export const ProductDetailPage: React.FC<{ slug: string }> = ({ slug }) => {
   const [selectedColor, setSelectedColor] = useState<string>(product?.colors[0] || '');
   const [quantity, setQuantity] = useState<number>(1);
   const [addedFeedback, setAddedFeedback] = useState(false);
+
+  useEffect(() => {
+    setActiveMediaIndex(0);
+    setShowVideo(false);
+    setSelectedSize(product?.sizes[0] || '');
+    setSelectedColor(product?.colors[0] || '');
+    setQuantity(1);
+    setAddedFeedback(false);
+  }, [slug, product?.id, product?.sizes, product?.colors]);
 
   if (!product) {
     return (
@@ -432,7 +451,8 @@ export const ProductDetailPage: React.FC<{ slug: string }> = ({ slug }) => {
                   type="button"
                   disabled={variantStock <= 0}
                   onClick={() => handleAdd(false)}
-                  className="flex flex-1 items-center justify-center gap-2 bg-[#113224] px-6 py-3.5 text-xs font-semibold tracking-[0.16em] uppercase text-[#FBF9F4] transition-colors hover:bg-[#0B2319] disabled:cursor-not-allowed disabled:opacity-40"
+                  style={{ backgroundColor: primaryColor }}
+                  className="flex flex-1 items-center justify-center gap-2 px-6 py-3.5 text-xs font-semibold tracking-[0.16em] uppercase text-[#FBF9F4] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {addedFeedback ? <Check className="h-4 w-4 text-[#E2C483]" /> : <ShoppingBag className="h-4 w-4 text-[#E2C483]" />}
                   <span>{addedFeedback ? 'Added to Bag' : COPY[language].addToBag}</span>

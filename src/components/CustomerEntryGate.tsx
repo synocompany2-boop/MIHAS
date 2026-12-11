@@ -23,17 +23,51 @@ export const CustomerEntryGate: React.FC = () => {
     setError(null);
     setSubmitting(true);
     try {
+      const cleanName = name.trim();
+      const cleanMobile = mobile.trim();
       const params = new URLSearchParams(window.location.search);
       const refTag = params.get('ref') || undefined;
       const res = await fetch('/api/auth/customer-signin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: name.trim(),
-          mobile: mobile.trim(),
+          name: cleanName,
+          mobile: cleanMobile,
           referralSource: refTag,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      const isStaticHost = res.status === 404 || res.status === 405 || !contentType.includes('application/json');
+
+      if (isStaticHost) {
+        if (cleanName.length < 2 || cleanMobile.replace(/\D/g, '').length < 10) {
+          setError(
+            language === 'bn'
+              ? 'সঠিক নাম এবং মোবাইল নাম্বার দিন।'
+              : 'Please enter a valid name and mobile number.'
+          );
+          return;
+        }
+        loginCustomer(`static-${Date.now()}`, {
+          id: `cust-static-${Date.now()}`,
+          name: cleanName,
+          mobile: cleanMobile,
+          hasAccount: true,
+          totalOrders: 0,
+          totalSpending: 0,
+          segment: 'New',
+          notes: [],
+          complaints: [],
+          wishlist: [],
+          referralSource: refTag,
+          createdAt: new Date().toISOString(),
+        });
+        if (route === '/login' || route === '/register') {
+          navigate('/');
+        }
+        return;
+      }
+
       const data = await res.json();
       if (!res.ok) {
         setError(
@@ -143,8 +177,8 @@ export const CustomerEntryGate: React.FC = () => {
           </h2>
           <p className="mt-2 text-xs leading-relaxed text-[#162B22]/70">
             {language === 'bn'
-              ? 'শুধুমাত্র আপনার নাম এবং মোবাইল নাম্বার দিয়ে সহজেই মিহাস স্টোরে প্রবেশ করুন।'
-              : 'Enter your name and mobile number to access MIHAS collections, wishlist, and express checkout.'}
+              ? 'শুধুমাত্র একবার আপনার নাম এবং মোবাইল নাম্বার দিয়ে সাইন ইন করুন—পরবর্তীতে লিংকে ক্লিক করলেই অটোমেটিক প্রবেশ করতে পারবেন।'
+              : 'Sign in once with your name and mobile number—future visits through any store link will open automatically.'}
           </p>
 
           {error && (

@@ -187,16 +187,18 @@ export const AdminOverviewTab: React.FC<{ token: string }> = ({ token }) => {
 
           <div className="mt-6 border-t border-[#113224]/12 pt-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#9C7934]">
-              External Gateway Credentials
+              Payment &amp; Dispatch Status
             </p>
             <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
               {[
-                { name: 'bKash API', ok: data.integrations.bkashConfigured },
-                { name: 'Nagad API', ok: data.integrations.nagadConfigured },
-                { name: 'SSLCommerz', ok: data.integrations.sslcommerzConfigured },
-                { name: 'Pathao Courier', ok: data.integrations.pathaoConfigured },
-                { name: 'Steadfast API', ok: data.integrations.steadfastConfigured },
-                { name: 'SMS / WhatsApp', ok: data.integrations.smsConfigured || data.integrations.whatsappConfigured },
+                { name: 'Cash on Delivery', ok: true, label: 'Active' },
+                { name: 'Pathao Courier', ok: data.integrations.pathaoConfigured, label: data.integrations.pathaoConfigured ? 'Ready' : 'Manual Mode' },
+                { name: 'Steadfast API', ok: data.integrations.steadfastConfigured, label: data.integrations.steadfastConfigured ? 'Ready' : 'Manual Mode' },
+                {
+                  name: 'SMS / WhatsApp',
+                  ok: data.integrations.smsConfigured || data.integrations.whatsappConfigured,
+                  label: data.integrations.smsConfigured || data.integrations.whatsappConfigured ? 'Ready' : 'Manual Mode',
+                },
               ].map((g) => (
                 <div
                   key={g.name}
@@ -204,7 +206,7 @@ export const AdminOverviewTab: React.FC<{ token: string }> = ({ token }) => {
                 >
                   <span>{g.name}</span>
                   <span className={g.ok ? 'font-semibold text-emerald-700' : 'text-amber-700'}>
-                    {g.ok ? 'Ready' : 'Awaiting Key'}
+                    {g.label}
                   </span>
                 </div>
               ))}

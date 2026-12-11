@@ -142,7 +142,6 @@ export const CheckoutPage: React.FC = () => {
     clearCart,
     navigate,
     settings,
-    gatewayStatus,
     customer,
     customerToken,
     abandonedSessionId,
@@ -163,7 +162,7 @@ export const CheckoutPage: React.FC = () => {
   const [deliveryMethod, setDeliveryMethod] = useState<
     'Inside Dhaka' | 'Outside Dhaka' | 'Express Courier'
   >('Inside Dhaka');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash on Delivery');
+  const paymentMethod: PaymentMethod = 'Cash on Delivery';
 
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number; description: string } | null>(null);
@@ -563,57 +562,20 @@ export const CheckoutPage: React.FC = () => {
                 ))}
               </div>
 
-              <div className="mt-6 space-y-2.5">
-                {(
-                  [
-                    {
-                      method: 'Cash on Delivery' as PaymentMethod,
-                      configured: true,
-                      note: 'Pay in cash upon receiving your parcel.',
-                    },
-                    {
-                      method: 'bKash' as PaymentMethod,
-                      configured: gatewayStatus.bkashConfigured,
-                      note: gatewayStatus.bkashConfigured
-                        ? 'Verified bKash merchant checkout.'
-                        : 'Awaiting server bKash merchant credentials.',
-                    },
-                    {
-                      method: 'Nagad' as PaymentMethod,
-                      configured: gatewayStatus.nagadConfigured,
-                      note: gatewayStatus.nagadConfigured
-                        ? 'Verified Nagad merchant checkout.'
-                        : 'Awaiting server Nagad merchant credentials.',
-                    },
-                    {
-                      method: 'SSLCommerz' as PaymentMethod,
-                      configured: gatewayStatus.sslcommerzConfigured,
-                      note: gatewayStatus.sslcommerzConfigured
-                        ? 'Cards / MFS via SSLCommerz.'
-                        : 'Awaiting server SSLCommerz store credentials.',
-                    },
-                  ] as const
-                ).map((pm) => (
-                  <button
-                    key={pm.method}
-                    type="button"
-                    disabled={!pm.configured}
-                    onClick={() => setPaymentMethod(pm.method)}
-                    className={`flex w-full items-center justify-between border p-4 text-left transition-colors ${
-                      paymentMethod === pm.method
-                        ? 'border-[#113224] bg-[#113224]/5 ring-1 ring-[#113224]'
-                        : 'border-[#113224]/15 bg-white'
-                    } ${!pm.configured ? 'cursor-not-allowed opacity-55' : ''}`}
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-[#113224]">{pm.method}</p>
-                      <p className="text-xs text-[#162B22]/70">{pm.note}</p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#9C7934]">
-                      {pm.configured ? (paymentMethod === pm.method ? 'Selected' : 'Select') : 'Not Configured'}
-                    </span>
-                  </button>
-                ))}
+              <div className="mt-6">
+                <div className="flex w-full items-center justify-between border border-[#113224] bg-[#113224]/5 p-4 text-left ring-1 ring-[#113224]">
+                  <div>
+                    <p className="text-sm font-semibold text-[#113224]">
+                      {language === 'bn' ? 'ক্যাশ অন ডেলিভারি (Cash on Delivery)' : 'Cash on Delivery'}
+                    </p>
+                    <p className="text-xs text-[#162B22]/70">
+                      {language === 'bn'
+                        ? 'পণ্য হাতে পেয়ে সরাসরি ডেলিভারি ম্যানের কাছে মূল্য পরিশোধ করুন।'
+                        : 'Pay in cash upon receiving your parcel.'}
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-[#9C7934]">Selected</span>
+                </div>
               </div>
             </div>
           </div>
@@ -701,7 +663,8 @@ export const CheckoutPage: React.FC = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-6 w-full bg-[#113224] py-4 text-xs font-bold tracking-[0.18em] uppercase text-[#FBF9F4] transition-colors hover:bg-[#0B2319] disabled:opacity-50"
+              style={{ backgroundColor: settings?.cms?.primaryColor || '#113224' }}
+              className="mt-6 w-full py-4 text-xs font-bold tracking-[0.18em] uppercase text-[#FBF9F4] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {submitting ? 'Confirming Order...' : COPY[language].placeOrder}
             </button>
@@ -718,6 +681,7 @@ export const CheckoutPage: React.FC = () => {
 };
 
 export const OrderTrackingPage: React.FC = () => {
+  const { settings } = useStore();
   const [orderNumber, setOrderNumber] = useState('');
   const [mobile, setMobile] = useState('');
   const [tracked, setTracked] = useState<Order | null>(null);
@@ -754,8 +718,11 @@ export const OrderTrackingPage: React.FC = () => {
         <p className="text-xs font-semibold tracking-[0.22em] uppercase text-[#9C7934]">
           Live Dispatch Status
         </p>
-        <h1 className="mt-2 font-display text-4xl font-semibold text-[#113224]">
-          Track Your MIHAS Order
+        <h1
+          className="mt-2 font-display text-4xl font-semibold"
+          style={{ color: settings?.cms?.primaryColor || '#113224' }}
+        >
+          Track Your {settings?.websiteName || 'MIHAS'} Order
         </h1>
         <p className="mt-2 text-sm text-[#162B22]/75">
           Enter your unique Order ID (e.g. MIHAS-20261211-1001) and the mobile number used at checkout.

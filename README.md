@@ -1,11 +1,26 @@
-<div align="center">
+# MIHAS — Heritage in Every Thread
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Complete production-ready full-stack e-commerce website and business automation suite for MIHAS (Men's Clothing & Fashion, Bangladesh).
 
-  <h1>Built with AI Studio</h2>
+## Quick Start
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+2. Copy environment template and configure secrets:
+   ```bash
+   cp .env.example .env
+   ```
+   - Set `SESSION_SECRET` (random 32+ character string)
+   - Optionally set `ADMIN_PASSCODE` or claim Super Admin at `/admin` on first run
+   - Add payment (`BKASH_*`, `NAGAD_*`, `SSLCOMMERZ_*`), courier (`PATHAO_*`, `STEADFAST_*`), and `SMS_*` / `WHATSAPP_*` credentials when activating live gateways
+3. Run development server (port 3000):
+   ```bash
+   npm run dev
+   ```
+4. Build & start for production:
+   ```bash
+   npm run build
+   npm start
+   ```
